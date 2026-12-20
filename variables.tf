@@ -204,6 +204,13 @@ variable "production_tier" {
   default     = "367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)"
   validation {
     condition = contains([
+      "31 TB usable - 8 x VM.DenseIO.E4.Flex-16 (1 of 2 NVMe for data)",
+      "31 TB usable - 8 x VM.DenseIO.E5.Flex-16 (1 of 2 NVMe for data)",
+      "61 TB usable - 8 x VM.DenseIO.E5.Flex-24 (2 of 3 NVMe for data)",
+      "92 TB usable - 8 x VM.DenseIO.E4.Flex-32 (3 of 4 NVMe for data)",
+      "92 TB usable - 8 x VM.DenseIO.E5.Flex-32 (3 of 4 NVMe for data)",
+      "122 TB usable - 8 x VM.DenseIO.E5.Flex-40 (4 of 5 NVMe for data)",
+      "153 TB usable - 8 x VM.DenseIO.E5.Flex-48 (5 of 6 NVMe for data)",
       "245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)",
       "367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)",
       "661 TB usable - 12 x BM.DenseIO.E5.128 (12 NVMe)",
@@ -230,10 +237,9 @@ variable "production_tier" {
 # main.tf). Set any of these to override the flavor default — for example,
 # node_ocpus = 16 to get a 2-NVMe DenseIO node under the production flavor.
 #
-# NOTE: worker_mode (node-pool vs instance-pool) remains tied to flavor and
-# cannot be overridden here. Choosing a shape that mismatches the flavor-driven
-# pool mode (e.g. a DenseIO shape with non-production/instance-pool) is a
-# documented foot-gun — it is not prevented but also not recommended.
+# NOTE: worker_mode (node-pool vs instance-pool) cannot be overridden here: it is
+# node-pool only for production on a BM.* shape. A DenseIO shape under
+# non-production still gets an instance pool — not prevented, not recommended.
 # ---------------------------------------------------------------------------
 variable "node_shape" {
   description = "Optional override for the worker node shape. When null, derived from production_tier (production) or VM.Standard.E5.Flex (non-production)."
@@ -508,10 +514,8 @@ variable "is_bare_metal" {
   description = <<-EOT
     Whether the worker nodes are bare metal. Bare metal selects data NICs by subnet
     and skips the ensure-nics policy; VMs do the opposite. When null (default), it is
-    derived from the flavor: true for production (BM.DenseIO shapes) and false for
-    non-production (VM.Standard.E5.Flex). Set it explicitly only if you pair a flavor
-    with a shape it does not normally use — e.g. a VM shape in the production zip via
-    node_shape, which needs is_bare_metal = false.
+    true only for production on a BM.* shape: false for the VM DenseIO tiers and for
+    non-production (VM.Standard.E5.Flex).
   EOT
   type        = bool
   default     = null

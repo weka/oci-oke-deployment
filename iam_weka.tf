@@ -49,7 +49,7 @@ locals {
   # The module creates the worker dynamic group only in instance-pool mode, and
   # ensure-nics only runs off bare metal. Both must hold for this policy to be
   # both needed and valid.
-  weka_ensure_nics_iam = local.ensure_nics_policy && local.worker_mode == "instance-pool"
+  weka_ensure_nics_iam = local.ensure_nics_policy && local.create_iam
 
   # Deterministic name from the module (modules/iam/group-workers.tf):
   #   worker_group_name = format("oke-workers-%v", var.state_id)

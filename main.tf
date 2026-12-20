@@ -57,6 +57,19 @@ locals {
   # The capacity in each key is what cluster_usable_tb computes below, rounded.
   # ---------------------------------------------------------------------------
   tier_specs = {
+    # VM DenseIO. drives_per_node counts DATA drives only: one NVMe per node holds
+    # /opt/k8s-weka (see weka_system_nvme_script), because QA found the boot volume
+    # too slow for it (SystemDriveIsTooSlow). The 8-OCPU shapes are absent on
+    # purpose: their single NVMe can't be split, since sign-drives skips any disk
+    # with a mounted partition.
+    "31 TB usable - 8 x VM.DenseIO.E4.Flex-16 (1 of 2 NVMe for data)"  = { shape = "VM.DenseIO.E4.Flex", ocpus = 16, memory = 256, node_count = 8, drives_per_node = 1 }
+    "31 TB usable - 8 x VM.DenseIO.E5.Flex-16 (1 of 2 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 16, memory = 192, node_count = 8, drives_per_node = 1 }
+    "61 TB usable - 8 x VM.DenseIO.E5.Flex-24 (2 of 3 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 24, memory = 288, node_count = 8, drives_per_node = 2 }
+    "92 TB usable - 8 x VM.DenseIO.E4.Flex-32 (3 of 4 NVMe for data)"  = { shape = "VM.DenseIO.E4.Flex", ocpus = 32, memory = 512, node_count = 8, drives_per_node = 3 }
+    "92 TB usable - 8 x VM.DenseIO.E5.Flex-32 (3 of 4 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 32, memory = 384, node_count = 8, drives_per_node = 3 }
+    "122 TB usable - 8 x VM.DenseIO.E5.Flex-40 (4 of 5 NVMe for data)" = { shape = "VM.DenseIO.E5.Flex", ocpus = 40, memory = 480, node_count = 8, drives_per_node = 4 }
+    "153 TB usable - 8 x VM.DenseIO.E5.Flex-48 (5 of 6 NVMe for data)" = { shape = "VM.DenseIO.E5.Flex", ocpus = 48, memory = 576, node_count = 8, drives_per_node = 5 }
+
     # E4 (previous generation): 8 x 6.8 TB NVMe and 2048 GB per node, vs E5's 12
     # NVMe and 1536 GB (both 128 OCPU) — specs from `oci compute shape list` and
     # confirmed against Weka's own shape table in terraform-oci-weka. Less capacity
@@ -85,11 +98,16 @@ locals {
 
   # Shape / sizing — production pulls from the selected tier; non-production stays
   # VM.Standard.E5.Flex. Optional var overrides still win (advanced/local use).
-  # worker_mode stays flavor-locked (pool mode must match drive topology).
   node_shape     = coalesce(var.node_shape, local.is_production ? local.selected_tier.shape : "VM.Standard.E5.Flex")
   node_ocpus     = var.node_ocpus != null ? var.node_ocpus : (local.is_production ? local.selected_tier.ocpus : 10)
   node_memory_gb = var.node_memory_gb != null ? var.node_memory_gb : (local.is_production ? local.selected_tier.memory : 80)
-  worker_mode    = local.is_production ? "node-pool" : "instance-pool"
+
+  # Production VM DenseIO runs as an instance pool: ensure-nics needs the worker
+  # dynamic group that the module creates only in that mode (see iam_weka.tf).
+  production_bm = local.is_production && startswith(local.node_shape, "BM.")
+  vm_denseio    = local.is_production && !local.production_bm
+  worker_mode   = local.production_bm ? "node-pool" : "instance-pool"
+  create_iam    = local.worker_mode == "instance-pool"
 
   # OS-level 2Mi hugepage reservation per node. The operator sizes each WEKA
   # container's hugepages itself; the node just needs enough total reserved. Scale
@@ -252,14 +270,56 @@ locals {
     WantedBy=multi-user.target
   UNIT
 
+  # `oke bootstrap` dies on a 404 if IMDS hasn't issued the instance-principal cert
+  # yet, and oke.service is a oneshot (systemd 239 forbids Restart=), so the node
+  # never joins. write_files lands this before the module's bootstrap starts it.
+  oke_wait_for_cert_script = <<-SCRIPT
+    #!/bin/bash
+    for i in $(seq 1 150); do
+      curl -sf --max-time 3 -o /dev/null -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/identity/cert.pem && exit 0
+      sleep 2
+    done
+    logger -t weka-oke-wait "instance-principal cert still unavailable after 5m; starting oke anyway"
+  SCRIPT
+
+  oke_wait_for_cert_dropin = <<-UNIT
+    [Service]
+    ExecStartPre=/usr/local/sbin/weka-oke-wait-for-cert.sh
+  UNIT
+
+  # VM DenseIO: put /opt/k8s-weka on one local NVMe. The mount is also what keeps
+  # that drive out of WEKA: sign-drives (all-not-root) skips any mounted disk.
+  # Mounted by label, so NVMe renumbering across reboots can't swap it with a WEKA
+  # drive. Runs before the module's bootstrap joins the node, so no WEKA pod writes
+  # to the boot volume first.
+  weka_system_nvme_script = <<-SCRIPT
+    #!/bin/bash
+    set -euo pipefail
+    if ! blkid -L weka-system >/dev/null; then
+      dev=""
+      for d in $(lsblk -dpno NAME,TRAN | awk '$2 == "nvme" {print $1}' | sort -V); do
+        [ "$(lsblk -no NAME "$d" | wc -l)" -eq 1 ] && { dev="$d"; break; }
+      done
+      [ -n "$dev" ] || { logger -t weka-system-nvme "no unpartitioned NVMe found"; exit 1; }
+      mkfs.xfs -K -L weka-system "$dev"
+    fi
+    mkdir -p /opt/k8s-weka
+    grep -q '^LABEL=weka-system ' /etc/fstab || echo 'LABEL=weka-system /opt/k8s-weka xfs defaults,nofail 0 0' >> /etc/fstab
+    mountpoint -q /opt/k8s-weka || mount /opt/k8s-weka
+    logger -t weka-system-nvme "/opt/k8s-weka on $(findmnt -no SOURCE /opt/k8s-weka)"
+  SCRIPT
+
   # Delivered as cloud-config so Terraform/jsonencode handle all escaping.
   worker_cloud_init = jsonencode({
     write_files = [
       { path = "/usr/local/sbin/weka-cpu-tuning.sh", permissions = "0755", owner = "root:root", content = local.weka_cpu_tuning_script },
       { path = "/etc/systemd/system/weka-cpu-tuning.service", permissions = "0644", owner = "root:root", content = local.weka_cpu_tuning_unit },
       { path = "/etc/sysctl.d/99-weka-hugepages.conf", permissions = "0644", owner = "root:root", content = local.weka_hugepages_sysctl },
+      { path = "/usr/local/sbin/weka-system-nvme.sh", permissions = "0755", owner = "root:root", content = local.weka_system_nvme_script },
+      { path = "/usr/local/sbin/weka-oke-wait-for-cert.sh", permissions = "0755", owner = "root:root", content = local.oke_wait_for_cert_script },
+      { path = "/etc/systemd/system/oke.service.d/05-weka-wait-for-cert.conf", permissions = "0644", owner = "root:root", content = local.oke_wait_for_cert_dropin },
     ]
-    runcmd = [
+    runcmd = concat(local.vm_denseio ? ["/usr/local/sbin/weka-system-nvme.sh"] : [], [
       # Apply the drop-in now (it is what systemd-sysctl re-applies on every boot).
       "sysctl --system",
       "grep -q hugetlbfs /proc/mounts || { mkdir -p /mnt/huge && mount -t hugetlbfs none /mnt/huge; }",
@@ -269,7 +329,7 @@ locals {
       # starves the module's oke-init.service, so workers never join (see above).
       "systemctl enable weka-cpu-tuning.service",
       "systemctl start --no-block weka-cpu-tuning.service",
-    ]
+    ])
   })
 
   # The module's own default subnet/NSG maps. We pass these when building a
@@ -329,9 +389,11 @@ locals {
         content      = local.worker_cloud_init
         content_type = "text/cloud-config"
       }]
+      # Instance pools attach a 50 GB block volume unless told not to, and
+      # sign-drives would hand it to WEKA next to the NVMe.
+      disable_block_volume = local.is_production
     },
     local.is_production ? {} : {
-      disable_block_volume     = false
       block_volume_size_in_gbs = var.data_volume_gb
       block_volume_type        = "paravirtualized"
     }
@@ -389,7 +451,7 @@ module "oke" {
   tenancy_id     = var.tenancy_ocid
   compartment_id = var.compartment_ocid
   region         = var.region
-  home_region    = coalesce(var.home_region, var.region)
+  home_region    = local.home_region
 
   # SSH access to nodes. The module prefers ssh_public_key (content) and only
   # reads ssh_public_key_path when content is null (see module variables-common.tf),
@@ -436,7 +498,7 @@ module "oke" {
   # "auto"=false with this config, use_defined_tags is off).
   # NOTE: non-production therefore requires the deploying principal to be able to
   # create dynamic groups + policies in the tenancy (root compartment).
-  create_iam_resources = local.worker_mode == "instance-pool"
+  create_iam_resources = local.create_iam
 
   # Workers — pool mode driven by flavor: node-pool (production/DenseIO) or
   # instance-pool (non-production/Standard). See locals above for details.

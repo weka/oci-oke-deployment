@@ -8,7 +8,7 @@ spec:
   imagePullSecret: quay-io-robot-secret
   payload:
     ensureNICsPayload:
-      dataNICsNumber: 5
+      dataNICsNumber: ${data_nics}
       type: oci
     interval: 5m0s
   type: ensure-nics

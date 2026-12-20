@@ -18,7 +18,17 @@ locals {
   # Null overrides are dropped, so an unset field never reaches the CR and the
   # empty default map omits the dynamicTemplate block altogether (the template
   # guards on length). See variables.tf for what that leaves to the operator.
-  weka_dynamic_template = {
+  # QA's VM DenseIO layout: 4 compute cores and one drive core per data NVMe, per
+  # node. The *Cores fields are per container, so that takes exactly one compute
+  # and one drive container per node.
+  weka_tier_template = local.vm_denseio ? {
+    computeContainers = local.effective_node_count
+    computeCores      = 4
+    driveContainers   = local.effective_node_count
+    driveCores        = local.selected_tier.drives_per_node
+  } : {}
+
+  weka_dynamic_template = merge(local.weka_tier_template, {
     for field, value in {
       computeContainers = var.weka_compute_containers
       computeCores      = var.weka_compute_cores
@@ -26,7 +36,12 @@ locals {
       driveCores        = var.weka_drive_cores
       numDrives         = var.weka_num_drives
     } : field => value if value != null
-  }
+  })
+
+  # ensure-nics: one data VNIC per WEKA core on the node, client included. Without
+  # a pinned layout, keep the verified 5.
+  weka_client_cores = 1
+  weka_data_nics    = try(local.weka_dynamic_template.computeCores + local.weka_dynamic_template.driveCores + local.weka_client_cores, 5)
 
   # Values injected into the WEKA CRs (crds/*.yaml) via templatefile(). The
   # protection scheme stays Terraform-derived (it follows from the node count,
@@ -43,6 +58,8 @@ locals {
     # Data plane. An EMPTY list omits the whole network block from the CR (both
     # templates guard on it), which is the non-bare-metal default.
     network_subnets = local.weka_network_subnets
+    data_nics       = local.weka_data_nics
+    client_cores    = local.weka_client_cores
 
     traces_free_space_gb            = local.weka_traces_free_space_gb
     traces_max_capacity_per_io_node = local.weka_traces_max_capacity_per_io_node
@@ -95,7 +112,7 @@ locals {
   # Derived, not defaulted to a literal true: BOTH zips are built from this same
   # Terraform, and the dev zip is VM.Standard.E5.Flex. A blanket `true` would emit
   # a bare-metal network block for VM workers.
-  is_bare_metal = var.is_bare_metal != null ? var.is_bare_metal : local.is_production
+  is_bare_metal = var.is_bare_metal != null ? var.is_bare_metal : local.production_bm
 
   # The data-path subnet the workers sit in. Read from the subnet the module built
   # (or reused), so it is correct for create_vcn true AND false, and needs no

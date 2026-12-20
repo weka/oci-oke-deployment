@@ -5,7 +5,7 @@ metadata:
   namespace: default
 spec:
   autoRemoveTimeout: 0s
-  coresNum: 1
+  coresNum: ${client_cores}
   image: quay.io/weka.io/weka-in-container:${weka_version}
   imagePullSecret: quay-io-robot-secret
   targetCluster:
