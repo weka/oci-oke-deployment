@@ -40,8 +40,25 @@ provider "oci" {
 
 provider "oci" {
   alias               = "home"
-  region              = coalesce(var.home_region, var.region)
+  region              = local.home_region
   config_file_profile = var.config_file_profile
+}
+
+# Identity writes are only accepted in the tenancy's home region (403 "go to your
+# home region" anywhere else), and home_region is hidden in the schemas. Looked up
+# only when the stack creates IAM (instance-pool mode), so bare-metal deploys don't
+# need tenancy-inspect rights.
+data "oci_identity_region_subscriptions" "home" {
+  count      = var.home_region == null && local.create_iam ? 1 : 0
+  tenancy_id = var.tenancy_ocid
+  filter {
+    name   = "is_home_region"
+    values = ["true"]
+  }
+}
+
+locals {
+  home_region = coalesce(var.home_region, try(data.oci_identity_region_subscriptions.home[0].region_subscriptions[0].region_name, null), var.region)
 }
 
 # Connection to the cluster created in this same apply. Endpoint + CA come from
