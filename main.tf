@@ -265,16 +265,19 @@ locals {
     WantedBy=multi-user.target
   UNIT
 
-  # `oke bootstrap` dies on a 404 if IMDS hasn't issued the instance-principal cert
-  # yet, and oke.service is a oneshot (systemd 239 forbids Restart=), so the node
-  # never joins. write_files lands this before the module's bootstrap starts it.
+  # `oke bootstrap` dies on a 404 if IMDS isn't serving the instance identity yet,
+  # and oke.service is a oneshot (systemd 239 forbids Restart=), so the node never
+  # joins — on a managed node pool, failing the whole pool create. cert.pem alone is
+  # not enough: it has been served while /identity still 404'd. write_files lands
+  # this before the module's bootstrap starts it.
   oke_wait_for_cert_script = <<-SCRIPT
     #!/bin/bash
-    for i in $(seq 1 150); do
-      curl -sf --max-time 3 -o /dev/null -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/identity/cert.pem && exit 0
+    imds() { curl -sf --max-time 3 -o /dev/null -H "Authorization: Bearer Oracle" "http://169.254.169.254/opc/v2/$1"; }
+    while (( SECONDS < 300 )); do
+      imds identity && imds identity/cert.pem && exit 0
       sleep 2
     done
-    logger -t weka-oke-wait "instance-principal cert still unavailable after 5m; starting oke anyway"
+    logger -t weka-oke-wait "instance identity still unavailable after 5m; starting oke anyway"
   SCRIPT
 
   oke_wait_for_cert_dropin = <<-UNIT
