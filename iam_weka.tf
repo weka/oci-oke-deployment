@@ -25,12 +25,9 @@
 # WHY A POLICY BUT NO DYNAMIC GROUP
 # ---------------------------------
 # The module already creates the worker dynamic group (oke-workers-<state_id>)
-# whenever create_iam_resources is on, which is precisely instance-pool mode. We
-# reference it by its deterministic name instead of creating a second group that
-# would match the same instances. The count below is gated on instance-pool mode
-# so the policy is never created in a mode where that group does not exist, and
-# does not sit in the compartment granting VNIC permissions to a principal set
-# that never materializes.
+# whenever create_iam is on (main.tf), which every ensure-nics deploy turns on, in
+# either pool mode. We reference it by its deterministic name instead of creating
+# a second group that would match the same instances.
 #
 # OCI does NOT reject a policy naming a group that does not exist yet. Verified on
 # a fresh apply, where this policy was created 131 ms BEFORE the group it names
@@ -40,24 +37,19 @@
 # creates no dependency edge. The precondition on the resource adds one.
 #
 # Policies are identity resources, so this uses the oci.home provider, like the
-# module's own IAM. instance-pool deploys already require the deploying principal
-# to manage dynamic groups + policies (see the create_iam_resources note in
-# main.tf), so this adds no new privilege requirement.
+# module's own IAM. Those deploys already require the deploying principal to
+# manage dynamic groups + policies (see the create_iam_resources note in main.tf),
+# so this adds no new privilege requirement.
 # ---------------------------------------------------------------------------
 
 locals {
-  # The module creates the worker dynamic group only in instance-pool mode, and
-  # ensure-nics only runs off bare metal. Both must hold for this policy to be
-  # both needed and valid.
-  weka_ensure_nics_iam = local.ensure_nics_policy && local.create_iam
-
   # Deterministic name from the module (modules/iam/group-workers.tf):
   #   worker_group_name = format("oke-workers-%v", var.state_id)
   oke_worker_dynamic_group = "oke-workers-${module.oke.state_id}"
 }
 
 resource "oci_identity_policy" "weka_ensure_nics" {
-  count    = local.weka_ensure_nics_iam ? 1 : 0
+  count    = local.ensure_nics_policy ? 1 : 0
   provider = oci.home
 
   compartment_id = var.compartment_ocid

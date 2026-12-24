@@ -164,18 +164,15 @@ TENANCY_ID ?=
 # production_tier to send. Frozen by guard.tf after the first apply, so changing it
 # needs a NEW stack.
 #
-# Bare-metal testing defaults to E4 instead of letting variables.tf's 8-node E5
-# default apply. E5 DenseIO in eu-frankfurt-1 is routinely short: an 8 x E5 apply
-# failed with "Out of host capacity" after launching 6 of 8 hosts, and the
-# capacity.tf preflight had passed moments earlier because the capacity report
-# only exposes a per-AD availability_status, never the host COUNT — so "6 of 8
-# available" reads as AVAILABLE. E4 has filled every request so far.
+# Production testing defaults to the smallest VM tier, not variables.tf's
+# bare-metal default, because bare-metal DenseIO is routinely short — see
+# TESTING.md "Production (VARIANT=prod) specifics".
 #
 # Release builds are unaffected: this only sets a stack INPUT for test stacks, and
 # the shipped default in variables.tf is still the 367 TB E5 tier. Pass TIER=
 # explicitly for another capacity, or TIER='' to fall back to that default.
 ifeq ($(VARIANT),prod)
-TIER ?= 245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)
+TIER ?= 31 TB usable - 8 x VM.DenseIO.E5.Flex-16
 else
 TIER ?=
 endif

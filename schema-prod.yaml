@@ -18,12 +18,11 @@ logoUrl: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAw
 # and immutability caveats, shown before the user runs anything.
 informationalText: >-
   Prerequisites: a get.weka.io robot account (quay.io username + password) for the
-  image pull secret. Pick a cluster capacity below — every option is a bare-metal
+  image pull secret. Pick a cluster capacity below — every option is a local-NVMe
   DenseIO cluster labelled by WEKA usable capacity, node count and instance type,
-  from 245 TB (8 nodes) up to 10 PB (171 nodes). Most options are
-  BM.DenseIO.E5.128 (12 x 6.8 TB local NVMe per node); the 245 TB option is
-  BM.DenseIO.E4.128 (8 x 6.8 TB per node) and is usually much easier to get when E5
-  DenseIO capacity is short. The choice fixes the
+  from 31 TB (8 nodes) up to 10 PB (171 nodes). Options up to 398 TB are
+  VM.DenseIO.E5.Flex; the rest are bare-metal BM.DenseIO.E5.128 (12 x 6.8 TB
+  local NVMe per node). The choice fixes the
   worker instance type AND node count, and BOTH are frozen after the first apply —
   changing them would destroy nodes, so deploy a new stack for a different
   capacity. NVMe capacity is scarce: if an apply
@@ -146,25 +145,23 @@ variables:
     description: >-
       Each option fixes the node count (frozen after first apply — a resize would
       destroy nodes; deploy a new stack for a different capacity). The VM.DenseIO
-      options are 8-node clusters that keep one local NVMe per node for WEKA's
-      system data, so only the rest hold data. The others use
-      the BM.DenseIO.E5.128 bare-metal shape (12 x 6.8 TB local NVMe per node); the
-      245 TB option uses BM.DenseIO.E4.128 (8 x 6.8 TB per node), which is often far
-      easier to obtain when E5 DenseIO capacity is unavailable.
+      options are 8- to 16-node clusters placed in a single availability domain; the
+      others use the BM.DenseIO.E5.128 bare-metal shape (12 x 6.8 TB local NVMe per
+      node).
       Capacity shown is WEKA usable, after protection and filesystem overhead. The
       8/12/16-node options run single protection (x+2+1); 21 nodes and up run double
       protection (16+4+1). For more than 10 PB usable, deploy a separate cluster.
     type: enum
     enum:
-      - 31 TB usable - 8 x VM.DenseIO.E4.Flex-16 (1 of 2 NVMe for data)
-      - 31 TB usable - 8 x VM.DenseIO.E5.Flex-16 (1 of 2 NVMe for data)
-      - 61 TB usable - 8 x VM.DenseIO.E5.Flex-24 (2 of 3 NVMe for data)
-      - 92 TB usable - 8 x VM.DenseIO.E4.Flex-32 (3 of 4 NVMe for data)
-      - 92 TB usable - 8 x VM.DenseIO.E5.Flex-32 (3 of 4 NVMe for data)
-      - 122 TB usable - 8 x VM.DenseIO.E5.Flex-40 (4 of 5 NVMe for data)
-      - 153 TB usable - 8 x VM.DenseIO.E5.Flex-48 (5 of 6 NVMe for data)
-      - 245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)
+      - 31 TB usable - 8 x VM.DenseIO.E5.Flex-16
+      - 61 TB usable - 8 x VM.DenseIO.E5.Flex-24
+      - 92 TB usable - 8 x VM.DenseIO.E5.Flex-32
+      - 122 TB usable - 8 x VM.DenseIO.E5.Flex-40
+      - 153 TB usable - 8 x VM.DenseIO.E5.Flex-48
+      - 159 TB usable - 16 x VM.DenseIO.E5.Flex-24
+      - 275 TB usable - 12 x VM.DenseIO.E5.Flex-48
       - 367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)
+      - 398 TB usable - 16 x VM.DenseIO.E5.Flex-48
       - 661 TB usable - 12 x BM.DenseIO.E5.128 (12 NVMe)
       - 955 TB usable - 16 x BM.DenseIO.E5.128 (12 NVMe)
       - 1.2 PB usable - 21 x BM.DenseIO.E5.128 (12 NVMe)
@@ -210,10 +207,12 @@ variables:
   worker_placement_ads:
     title: Availability domain numbers
     description: >-
-      Comma-separated AD numbers to place workers in, e.g. "1,2". Empty spreads them
-      across all ADs — also the way to steer around an AD that is out of host
-      capacity. Leave empty when using capacity reservations: placement then comes
-      from the ADs of the reservations themselves.
+      Comma-separated AD numbers to place workers in, e.g. "1,2". Empty spreads bare
+      metal across all ADs and places VM.DenseIO options in AD 1; VM.DenseIO options
+      take one AD only, fixed after the first apply. Setting it is also the way to
+      steer around an AD that is out of host capacity. Leave empty when using
+      capacity reservations: placement then comes from the ADs of the reservations
+      themselves.
     type: string
     required: false
 

@@ -11,7 +11,7 @@ locals {
   # Flavor → shape / mode / drive topology
   #
   # production:
-  #   shape = BM.DenseIO.E5.128   mode = node-pool (managed OKE)
+  #   shape = VM.DenseIO.E5.Flex or BM.DenseIO.E5.128   mode = node-pool (managed OKE)
   #   Node count comes from var.production_tier, whose values name the usable
   #   capacity and instance type directly (see tier_specs below).
   #   Local NVMe (6.8 TB/drive) is discovered as weka.io/drives by the WEKA
@@ -41,11 +41,9 @@ locals {
   # choice fully determines the hardware — and the guard (guard.tf) freezes it
   # after first apply, since a resize would destroy/replace nodes.
   #
-  # Two bare-metal DenseIO shapes are supported:
-  #   BM.DenseIO.E5.128 — 12 x 6.8 TB local NVMe (81.6 TB raw/node), 1536 GB, 128 cores
-  #   BM.DenseIO.E4.128 —  8 x 6.8 TB local NVMe (54.4 TB raw/node), 2048 GB, 128 cores
-  # E5 is the primary ladder (8 nodes to 171); E4 exists as an 8-node option because
-  # E5 DenseIO capacity is frequently unavailable, and E4 is much less contended.
+  # Bare metal is BM.DenseIO.E5.128 — 12 x 6.8 TB local NVMe (81.6 TB raw/node),
+  # 1536 GB, 128 cores — on a ladder from 8 nodes to 171. DenseIO E4 is left out:
+  # it is not generally available after Q1 2027.
   # terraform-oci-oke omits shape_config for non-Flex shapes automatically
   # (regexall("Flex", ...)), so the ocpus/memory below are informational — the
   # bare-metal shape fixes them.
@@ -58,27 +56,19 @@ locals {
   # ---------------------------------------------------------------------------
   tier_specs = {
     # VM DenseIO. drives_per_node counts DATA drives only: one NVMe per node holds
-    # /opt/k8s-weka (see weka_system_nvme_script), because QA found the boot volume
-    # too slow for it (SystemDriveIsTooSlow). The 8-OCPU shapes are absent on
-    # purpose: their single NVMe can't be split, since sign-drives skips any disk
-    # with a mounted partition.
-    "31 TB usable - 8 x VM.DenseIO.E4.Flex-16 (1 of 2 NVMe for data)"  = { shape = "VM.DenseIO.E4.Flex", ocpus = 16, memory = 256, node_count = 8, drives_per_node = 1 }
-    "31 TB usable - 8 x VM.DenseIO.E5.Flex-16 (1 of 2 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 16, memory = 192, node_count = 8, drives_per_node = 1 }
-    "61 TB usable - 8 x VM.DenseIO.E5.Flex-24 (2 of 3 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 24, memory = 288, node_count = 8, drives_per_node = 2 }
-    "92 TB usable - 8 x VM.DenseIO.E4.Flex-32 (3 of 4 NVMe for data)"  = { shape = "VM.DenseIO.E4.Flex", ocpus = 32, memory = 512, node_count = 8, drives_per_node = 3 }
-    "92 TB usable - 8 x VM.DenseIO.E5.Flex-32 (3 of 4 NVMe for data)"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 32, memory = 384, node_count = 8, drives_per_node = 3 }
-    "122 TB usable - 8 x VM.DenseIO.E5.Flex-40 (4 of 5 NVMe for data)" = { shape = "VM.DenseIO.E5.Flex", ocpus = 40, memory = 480, node_count = 8, drives_per_node = 4 }
-    "153 TB usable - 8 x VM.DenseIO.E5.Flex-48 (5 of 6 NVMe for data)" = { shape = "VM.DenseIO.E5.Flex", ocpus = 48, memory = 576, node_count = 8, drives_per_node = 5 }
-
-    # E4 (previous generation): 8 x 6.8 TB NVMe and 2048 GB per node, vs E5's 12
-    # NVMe and 1536 GB (both 128 OCPU) — specs from `oci compute shape list` and
-    # confirmed against Weka's own shape table in terraform-oci-weka. Less capacity
-    # per node, but markedly easier to get: E5 DenseIO in eu-frankfurt-1 was
-    # repeatedly short through a day of testing while E4 provisioned every time.
-    # Same protection scheme as the 8-node E5 tier (5+2+1) since that derives from
-    # node count, and the data plane is identical — NICs are selected by subnet, not
-    # by a shape-specific device name (see weka.tf).
-    "245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)" = { shape = "BM.DenseIO.E4.128", ocpus = 128, memory = 2048, node_count = 8, drives_per_node = 8 }
+    # /opt/k8s-weka (see weka_system_nvme_script), because with it on the boot or a
+    # block volume QA and perf tests saw packet loss under load (Oracle SR
+    # 4-0004470011). The 8-OCPU shape is absent on purpose: its single NVMe can't be
+    # split, since sign-drives signs whole disks and skips any with a mounted
+    # partition.
+    "31 TB usable - 8 x VM.DenseIO.E5.Flex-16"   = { shape = "VM.DenseIO.E5.Flex", ocpus = 16, memory = 192, node_count = 8, drives_per_node = 1 }
+    "61 TB usable - 8 x VM.DenseIO.E5.Flex-24"   = { shape = "VM.DenseIO.E5.Flex", ocpus = 24, memory = 288, node_count = 8, drives_per_node = 2 }
+    "92 TB usable - 8 x VM.DenseIO.E5.Flex-32"   = { shape = "VM.DenseIO.E5.Flex", ocpus = 32, memory = 384, node_count = 8, drives_per_node = 3 }
+    "122 TB usable - 8 x VM.DenseIO.E5.Flex-40"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 40, memory = 480, node_count = 8, drives_per_node = 4 }
+    "153 TB usable - 8 x VM.DenseIO.E5.Flex-48"  = { shape = "VM.DenseIO.E5.Flex", ocpus = 48, memory = 576, node_count = 8, drives_per_node = 5 }
+    "159 TB usable - 16 x VM.DenseIO.E5.Flex-24" = { shape = "VM.DenseIO.E5.Flex", ocpus = 24, memory = 288, node_count = 16, drives_per_node = 2 }
+    "275 TB usable - 12 x VM.DenseIO.E5.Flex-48" = { shape = "VM.DenseIO.E5.Flex", ocpus = 48, memory = 576, node_count = 12, drives_per_node = 5 }
+    "398 TB usable - 16 x VM.DenseIO.E5.Flex-48" = { shape = "VM.DenseIO.E5.Flex", ocpus = 48, memory = 576, node_count = 16, drives_per_node = 5 }
 
     "367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)"  = { shape = "BM.DenseIO.E5.128", ocpus = 128, memory = 1536, node_count = 8, drives_per_node = 12 }
     "661 TB usable - 12 x BM.DenseIO.E5.128 (12 NVMe)" = { shape = "BM.DenseIO.E5.128", ocpus = 128, memory = 1536, node_count = 12, drives_per_node = 12 }
@@ -102,12 +92,17 @@ locals {
   node_ocpus     = var.node_ocpus != null ? var.node_ocpus : (local.is_production ? local.selected_tier.ocpus : 10)
   node_memory_gb = var.node_memory_gb != null ? var.node_memory_gb : (local.is_production ? local.selected_tier.memory : 80)
 
-  # Production VM DenseIO runs as an instance pool: ensure-nics needs the worker
-  # dynamic group that the module creates only in that mode (see iam_weka.tf).
   production_bm = local.is_production && startswith(local.node_shape, "BM.")
   vm_denseio    = local.is_production && !local.production_bm
-  worker_mode   = local.production_bm ? "node-pool" : "instance-pool"
-  create_iam    = local.worker_mode == "instance-pool"
+  worker_mode   = local.is_production ? "node-pool" : "instance-pool"
+
+  # Self-managed workers need IAM to join, and ensure-nics (every VM) needs the
+  # worker dynamic group to attach data VNICs (see iam_weka.tf).
+  create_iam = local.worker_mode == "instance-pool" || local.ensure_nics_policy
+
+  # VM DenseIO stays in one AD by default: WEKA's data path is latency-sensitive,
+  # and spreading the pool across ADs puts every backend hop on inter-AD links.
+  placement_ads = var.worker_placement_ads != "" ? [for n in split(",", var.worker_placement_ads) : tonumber(trimspace(n))] : (local.vm_denseio ? [1] : [])
 
   # OS-level 2Mi hugepage reservation per node. The operator sizes each WEKA
   # container's hugepages itself; the node just needs enough total reserved. Scale
@@ -401,8 +396,8 @@ locals {
 
   # ---------------------------------------------------------------------------
   # One pool per capacity reservation (each reservation lives in a single AD and
-  # the module allows only one AD per pool), otherwise a single pool over the ADs
-  # named by worker_placement_ads — or all of them when it is empty.
+  # the module allows only one AD per pool), otherwise a single pool over
+  # local.placement_ads — or all ADs when it is empty.
   #
   # merge(), not `? :`: the two shapes differ in both pool name and attributes,
   # which no conditional can unify. `terraform validate` passes either way — this
@@ -423,10 +418,7 @@ locals {
       (var.node_pool_name) = merge(
         local.worker_pool_base,
         { size = local.effective_node_count },
-        # AD pinning — preserved from the original stack.
-        var.worker_placement_ads != "" ? {
-          placement_ads = [for n in split(",", var.worker_placement_ads) : tonumber(trimspace(n))]
-        } : {},
+        length(local.placement_ads) > 0 ? { placement_ads = local.placement_ads } : {},
       )
     }
   )
@@ -485,20 +477,15 @@ module "oke" {
   # kubectl/wekakube run from a laptop, both against the public endpoint above.
   create_bastion  = false
   create_operator = false
-  # IAM: MANAGED node-pools (production) are authorized to join by OKE itself, so
-  # no IAM is needed and those deploys stay minimal / low-permission. But
-  # SELF-MANAGED instance-pool workers (non-production) MUST have a worker dynamic
-  # group + an "Allow dynamic-group ... to {CLUSTER_JOIN} ... where
-  # target.cluster.id = <id>" policy, or the control plane rejects their bootstrap
-  # with 403 "node not authorized" at :12250/workerNodeBootstrap and 0 nodes ever
-  # join. create_iam_worker_policy defaults to "auto" (=true for instance-pool) and
-  # the module already feeds it cluster_id, so simply enabling create_iam_resources
-  # in instance-pool mode creates exactly that worker dynamic-group + CLUSTER_JOIN
-  # policy — nothing else (operator/autoscaler/kms/karpenter policies stay
-  # "auto"=false with this config, use_defined_tags is off).
-  # NOTE: non-production therefore requires the deploying principal to be able to
-  # create dynamic groups + policies in the tenancy (root compartment).
-  create_iam_resources = local.create_iam
+  # IAM (see local.create_iam): SELF-MANAGED instance-pool workers without the
+  # worker dynamic group + CLUSTER_JOIN policy are rejected with 403 "node not
+  # authorized" at :12250/workerNodeBootstrap and 0 nodes ever join. The default
+  # "auto" creates that group only for instance pools, so VM DenseIO node pools
+  # (ensure-nics) need "always"; with create_iam_resources off nothing is created.
+  # NOTE: non-production and VM DenseIO therefore require the deploying principal
+  # to be able to create dynamic groups + policies in the tenancy (root compartment).
+  create_iam_resources     = local.create_iam
+  create_iam_worker_policy = "always"
 
   # Workers — pool mode driven by flavor: node-pool (production/DenseIO) or
   # instance-pool (non-production/Standard). See locals above for details.

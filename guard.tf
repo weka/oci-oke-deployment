@@ -15,11 +15,16 @@
 #   production_tier         — chosen capacity => worker instance type + node count
 #   node_count              — non-production node count
 #   create_vcn / vcn_id     — VCN topology
+#   worker_placement_ads    — VM DenseIO tiers only; keeps the pool in one AD
 #   capacity_reservation_ids — one worker pool per reservation, so adding or
 #                             removing one adds or destroys a whole pool
 # Left editable after apply: quay_username, quay_password, operator_version,
 # weka_version.
 # ---------------------------------------------------------------------------
+locals {
+  placement_ads_key = join(",", local.placement_ads)
+}
+
 resource "terraform_data" "input_lock" {
   input = {
     flavor          = var.flavor
@@ -29,6 +34,7 @@ resource "terraform_data" "input_lock" {
     vcn_id          = coalesce(var.vcn_id, "none")
     # Normalised so whitespace or reordering is not read as a change.
     capacity_reservation_ids = join(",", sort(local.capacity_reservation_ids))
+    placement_ads            = local.placement_ads_key
   }
 
   # Written once, on create, and never updated — the frozen baseline.
@@ -67,6 +73,17 @@ resource "terraform_data" "input_guard" {
     precondition {
       condition     = join(",", sort(local.capacity_reservation_ids)) == try(terraform_data.input_lock.output.capacity_reservation_ids, "")
       error_message = "capacity_reservation_ids is immutable after first apply (locked to '${try(terraform_data.input_lock.output.capacity_reservation_ids, "")}'). Each reservation backs its own worker pool, so changing the set would destroy or replace nodes — deploy a new stack instead."
+    }
+    # VM DenseIO only: a node pool takes a placement change in place and sends every
+    # later replacement node to the new AD, silently splitting the cluster.
+    # Bare metal stays editable to route around AD capacity shortages.
+    precondition {
+      condition     = !local.vm_denseio || local.placement_ads_key == try(terraform_data.input_lock.output.placement_ads, local.placement_ads_key)
+      error_message = "worker_placement_ads is immutable after first apply for VM DenseIO tiers (locked to AD(s) '${try(terraform_data.input_lock.output.placement_ads, "")}'). Moving the pool would place replacement nodes in another AD — deploy a new stack instead."
+    }
+    precondition {
+      condition     = !local.vm_denseio || (length(local.capacity_reservation_ids) <= 1 && length(local.placement_ads) <= 1)
+      error_message = "VM DenseIO tiers must run in a single availability domain: give worker_placement_ads one AD number, or capacity_reservation_ids one reservation."
     }
   }
 }

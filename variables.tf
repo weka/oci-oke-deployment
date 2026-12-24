@@ -192,9 +192,10 @@ variable "data_volume_gb" {
 # ---------------------------------------------------------------------------
 variable "production_tier" {
   description = <<-EOT
-    Production cluster capacity (production flavor only). Every option is a
-    bare-metal BM.DenseIO.E5.128 cluster (12 x 6.8 TB local NVMe per node); the
-    value fixes the node count, which is frozen after first apply. 367/661/955 TB
+    Production cluster capacity (production flavor only). Options up to 398 TB
+    are VM.DenseIO.E5.Flex clusters (8-16 nodes); the rest are bare-metal
+    BM.DenseIO.E5.128 (12 x 6.8 TB local NVMe per node). The value fixes the shape
+    and node count, which are frozen after first apply. 367/661/955 TB
     usable are 8/12/16-node clusters with single protection (x+2+1); 1.2 PB and up
     are 21-node-and-larger clusters with double protection (16+4+1), scaling to
     10 PB usable at 171 nodes. For more capacity, deploy a separate cluster.
@@ -204,15 +205,15 @@ variable "production_tier" {
   default     = "367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)"
   validation {
     condition = contains([
-      "31 TB usable - 8 x VM.DenseIO.E4.Flex-16 (1 of 2 NVMe for data)",
-      "31 TB usable - 8 x VM.DenseIO.E5.Flex-16 (1 of 2 NVMe for data)",
-      "61 TB usable - 8 x VM.DenseIO.E5.Flex-24 (2 of 3 NVMe for data)",
-      "92 TB usable - 8 x VM.DenseIO.E4.Flex-32 (3 of 4 NVMe for data)",
-      "92 TB usable - 8 x VM.DenseIO.E5.Flex-32 (3 of 4 NVMe for data)",
-      "122 TB usable - 8 x VM.DenseIO.E5.Flex-40 (4 of 5 NVMe for data)",
-      "153 TB usable - 8 x VM.DenseIO.E5.Flex-48 (5 of 6 NVMe for data)",
-      "245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)",
+      "31 TB usable - 8 x VM.DenseIO.E5.Flex-16",
+      "61 TB usable - 8 x VM.DenseIO.E5.Flex-24",
+      "92 TB usable - 8 x VM.DenseIO.E5.Flex-32",
+      "122 TB usable - 8 x VM.DenseIO.E5.Flex-40",
+      "153 TB usable - 8 x VM.DenseIO.E5.Flex-48",
+      "159 TB usable - 16 x VM.DenseIO.E5.Flex-24",
+      "275 TB usable - 12 x VM.DenseIO.E5.Flex-48",
       "367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)",
+      "398 TB usable - 16 x VM.DenseIO.E5.Flex-48",
       "661 TB usable - 12 x BM.DenseIO.E5.128 (12 NVMe)",
       "955 TB usable - 16 x BM.DenseIO.E5.128 (12 NVMe)",
       "1.2 PB usable - 21 x BM.DenseIO.E5.128 (12 NVMe)",
@@ -238,8 +239,8 @@ variable "production_tier" {
 # node_ocpus = 16 to get a 2-NVMe DenseIO node under the production flavor.
 #
 # NOTE: worker_mode (node-pool vs instance-pool) cannot be overridden here: it is
-# node-pool only for production on a BM.* shape. A DenseIO shape under
-# non-production still gets an instance pool — not prevented, not recommended.
+# node-pool for production and instance-pool for non-production. A DenseIO shape
+# under non-production still gets an instance pool — not prevented, not recommended.
 # ---------------------------------------------------------------------------
 variable "node_shape" {
   description = "Optional override for the worker node shape. When null, derived from production_tier (production) or VM.Standard.E5.Flex (non-production)."
@@ -325,7 +326,9 @@ variable "skip_capacity_preflight" {
 variable "worker_placement_ads" {
   description = <<-EOT
     Comma-separated availability-domain NUMBERS to place worker nodes in (e.g. "1,2").
-    Empty (default) uses all ADs. Use it to steer the DenseIO node pool away from ADs
+    Empty (default) uses AD 1 for the VM DenseIO tiers and all ADs otherwise. VM
+    DenseIO tiers accept one AD only, frozen after first apply. Use it to steer the
+    DenseIO node pool away from ADs
     that are out of host capacity (check with `oci compute compute-capacity-report`).
   EOT
   type        = string

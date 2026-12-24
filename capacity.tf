@@ -44,6 +44,9 @@ data "oci_identity_availability_domains" "preflight" {
 resource "oci_core_compute_capacity_report" "nvme" {
   for_each = local.capacity_preflight ? {
     for ad in data.oci_identity_availability_domains.preflight[0].availability_domains : ad.name => ad.name
+    # Only the ADs the pool can land in; otherwise free capacity in an AD it never
+    # uses would pass the check. AD number parsed as in reservation_details below.
+    if length(local.placement_ads) == 0 || contains(local.placement_ads, parseint(substr(ad.name, -1, -1), 10))
   } : {}
 
   # Capacity reports must be scoped to the tenancy (root) compartment.
@@ -101,12 +104,12 @@ resource "terraform_data" "capacity_gate" {
           "which means the shape does not exist here — not that it is temporarily full. Waiting for capacity or pinning an AD will not help.",
           "Run `oci compute shape list --compartment-id <tenancy> --region ${var.region} --all` to see what this region actually offers.",
           ]) : join(" ", [
-          "No availability domain in ${var.region} currently has free ${local.node_shape} (${local.node_ocpus} OCPU) capacity for the production flavor.",
+          "No ${length(local.placement_ads) > 0 ? "targeted " : ""}availability domain in ${var.region} currently has free ${local.node_shape} (${local.node_ocpus} OCPU) capacity for the production flavor.",
         ]),
         "Per-AD status: ${join(", ", [for ad, st in local.capacity_status_by_ad : "${ad}=${st}"])}.",
         local.shape_unsupported ?
         "Options: (1) deploy to a region that offers this shape; (2) use the non-production flavor (Standard shapes, block-volume drives); or (3) override node_shape with a DenseIO shape this region does offer." :
-        "Options: (1) reserve the hosts up front and set capacity_reservation_ids — one reservation per AD, which is the only option that cannot fail for capacity; (2) try another region; (3) once capacity frees up, pin an AD via worker_placement_ads; (4) use the non-production flavor (block-volume drives, abundant quota); or (5) if you believe this report is wrong, set skip_capacity_preflight = true to bypass this check.",
+        "Options: (1) reserve the hosts up front and set capacity_reservation_ids — one reservation per AD, which is the only option that cannot fail for capacity; (2) try another region; (3) pin a different AD (or several) via worker_placement_ads; (4) use the non-production flavor (block-volume drives, abundant quota); or (5) if you believe this report is wrong, set skip_capacity_preflight = true to bypass this check.",
       ])
     }
   }

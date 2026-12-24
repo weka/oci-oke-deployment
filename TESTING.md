@@ -86,19 +86,19 @@ make stack-create plan apply VARIANT=dev  STACK_NAME=weka-oke-dev  CONFIRM=yes
 make stack-create plan apply VARIANT=prod STACK_NAME=weka-oke-bare CONFIRM=yes
 ```
 
-## Bare-metal (`VARIANT=prod`) specifics
+## Production (`VARIANT=prod`) specifics
 
-Bare-metal testing defaults `TIER` to the 8-node **E4** tier rather than letting
-`variables.tf`'s 8-node E5 default apply. E5 DenseIO in eu-frankfurt-1 is routinely short:
-an 8 × E5 apply failed with `Out of host capacity` after launching 6 of 8 hosts. E4 has
-filled every request so far. This only sets a stack *input* for test stacks; the shipped
-default is unchanged.
+Production testing defaults `TIER` to the 8-node **VM.DenseIO.E5.Flex-16** tier rather than
+letting `variables.tf`'s 8-node bare-metal E5 default apply. Bare-metal E5 DenseIO is routinely
+short: an 8 × E5 apply failed with `Out of host capacity` after launching 6 of 8 hosts. The
+Flex-16 VMs have filled every request so far. This only sets a stack *input* for test stacks;
+the shipped default is unchanged.
 
 Note that `capacity.tf`'s preflight cannot catch this. The compute capacity report exposes
 a per-AD `availability_status` only, never a host **count**, so "6 of 8 available" reads as
 `AVAILABLE` and the gate passes moments before `LaunchInstance` fails.
 
-If even 8 × E4 is short, shrink the cluster instead of the shape:
+If even that is short, shrink the cluster instead of the shape:
 
 ```bash
 make stack-create plan apply VARIANT=prod NODES=6 CONFIRM=yes
@@ -266,7 +266,7 @@ Errors are wrapped in JSON with escaped newlines, so pipe through
 | Failure | Meaning |
 | --- | --- |
 | `argument must not be null` at a `validation` block | 1.5.x semantics — see the local-checks caveat above |
-| `Out of host capacity` from `LaunchInstance` | DenseIO shortage; switch to E4 or lower `NODES` |
+| `Out of host capacity` from `LaunchInstance` | DenseIO shortage; try another `TIER` or AD, or lower `NODES` |
 | `production_tier is immutable after first apply` | `guard.tf`; deploy a new stack |
 | `403 node not authorized` at `:12250/workerNodeBootstrap` | missing CLUSTER_JOIN — see TROUBLESHOOTING.md §8 |
 | `authorization error … operation: GetVnic` | missing VNIC IAM — see `iam_weka.tf` |
