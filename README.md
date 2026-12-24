@@ -8,8 +8,8 @@ stack so the whole path — *OKE creation → operator setup* — is Infrastruct
 The stack ships as two zips built from the same Terraform (they differ only in the bundled
 `schema.yaml`, generated from `schema-prod.yaml` / `schema-dev.yaml`) — pick one:
 
-- **Production** — local-NVMe bare-metal DenseIO (`BM.DenseIO.E5.128`, or `BM.DenseIO.E4.128` for the
-  8-node 245 TB option), fixed capacity options 245 TB → 10 PB (`production_tier`):
+- **Production** — local-NVMe DenseIO (`VM.DenseIO.E5.Flex` up to 398 TB, `BM.DenseIO.E5.128`
+  above), fixed capacity options 31 TB → 10 PB (`production_tier`):
   [![Deploy to Oracle Cloud](https://oci-resourcemanager-plugin.plugins.oci.oraclecloud.com/latest/deploy-to-oracle-cloud.svg)](https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=https://github.com/weka/oci-oke-deployment/releases/latest/download/oke-weka-prod.zip)
 - **Dev / non-production** — block-volume drives, instance count (`node_count`):
   [![Deploy to Oracle Cloud](https://oci-resourcemanager-plugin.plugins.oci.oraclecloud.com/latest/deploy-to-oracle-cloud.svg)](https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=https://github.com/weka/oci-oke-deployment/releases/latest/download/oke-weka-dev.zip)
@@ -98,14 +98,18 @@ the SSH key as **content** (`ssh_public_key`) — there are no local files on th
    source-control config provider pointed at this repo — the working directory is the repo root).
 2. Fill the form (`schema.yaml`): compartment, **quay.io creds**, SSH key (paste content), and
    sizing. In the **production** zip you pick a **capacity** (`production_tier`) — every option is a
-   bare-metal DenseIO cluster, and the value fixes both the shape and the node count. Most options
-   are `BM.DenseIO.E5.128` (12 × 6.8 TB local NVMe per node); the 245 TB option is
-   `BM.DenseIO.E4.128` (8 × 6.8 TB per node), which is usually much easier to obtain when E5
-   DenseIO capacity is short:
+   local-NVMe DenseIO cluster, and the value fixes both the shape and the node count. Options up to
+   398 TB are `VM.DenseIO.E5.Flex` managed node pools placed in a single AD (AD 1 unless
+   `worker_placement_ads` says otherwise); the rest are `BM.DenseIO.E5.128` (12 × 6.8 TB local NVMe
+   per node):
 
    | Option (the value itself) | Nodes | Protection |
    |---|---|---|
-   | `245 TB usable - 8 x BM.DenseIO.E4.128 (8 NVMe)` | 8 | `5+2+1` |
+   | `31 TB usable - 8 x VM.DenseIO.E5.Flex-16` | 8 | `5+2+1` |
+   | `61` / `92` / `122` / `153 TB usable - 8 x VM.DenseIO.E5.Flex-24` / `-32` / `-40` / `-48` | 8 | `5+2+1` |
+   | `159 TB usable - 16 x VM.DenseIO.E5.Flex-24` | 16 | `13+2+1` |
+   | `275 TB usable - 12 x VM.DenseIO.E5.Flex-48` | 12 | `9+2+1` |
+   | `398 TB usable - 16 x VM.DenseIO.E5.Flex-48` | 16 | `13+2+1` |
    | `367 TB usable - 8 x BM.DenseIO.E5.128 (12 NVMe)` | 8 | `5+2+1` |
    | `661 TB usable - 12 x BM.DenseIO.E5.128 (12 NVMe)` | 12 | `9+2+1` |
    | `955 TB usable - 16 x BM.DenseIO.E5.128 (12 NVMe)` | 16 | `13+2+1` |
@@ -114,6 +118,10 @@ the SSH key as **content** (`ssh_public_key`) — there are no local files on th
 
    Above 21 nodes each **+17 nodes adds ~1 PB** usable, up to 10 PB at 171 nodes; for more than
    that, deploy a separate cluster.
+   On the VM options one local NVMe per node holds `/opt/k8s-weka` (WEKA's local data) instead of
+   WEKA data — on the boot volume or a block volume it causes packet loss at high rates — so a
+   Flex-16 node contributes 1 of its 2 drives, a Flex-48 node 5 of 6, and the 8-OCPU shape (a single
+   NVMe) is not offered.
    Each NVMe drive is 6.8 TB; the capacity shown is WEKA usable after protection and filesystem
    overhead, and the derived scheme + capacity is printed as the `weka_sizing` output. In the **dev**
    zip you instead set an instance count (`node_count`, min 6); WEKA drives come from a per-node block
