@@ -14,8 +14,10 @@ terraform {
 
   required_providers {
     oci = {
+      # ORM installs the newest provider the constraint allows on every run, so a range
+      # ships untested releases (9.15.0 broke cluster create on a transient UPDATING state).
       source  = "oracle/oci"
-      version = ">= 8.14.0"
+      version = "10.1.0"
     }
     helm = {
       # >= 3.0.1 to satisfy the terraform-oci-oke module (which requires helm v3).
